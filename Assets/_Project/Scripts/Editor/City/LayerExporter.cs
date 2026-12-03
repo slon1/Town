@@ -42,6 +42,11 @@ namespace ZombieCity.City.EditorTools
 
         public static string NativeSizeTag(int pxPerCell) => FormattableString.Invariant($"native{pxPerCell}px");
 
+        public static string BuildSizeTag(LayerExportSizeSettings settings) =>
+            settings.useNative
+                ? NativeSizeTag(settings.nativePxPerCell)
+                : settings.presetSize.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
         public static string BuildLayerFileName(string layerStem, string overlaySuffix, string sizeTag)
         {
             if (string.IsNullOrEmpty(overlaySuffix))
@@ -119,7 +124,7 @@ namespace ZombieCity.City.EditorTools
         {
             int longest = Math.Max(pixelW, pixelH);
             return FormattableString.Invariant(
-                $"Экспорт Native: {pixelW}×{pixelH} px превышает лимит {MaxExportSide} (длинная сторона {longest}). Уменьшите px/cell или дождитесь пресета Size (16D2).");
+                $"Экспорт Native: {pixelW}×{pixelH} px превышает лимит {MaxExportSide} (длинная сторона {longest}). Уменьшите px/cell или выберите пресет Size.");
         }
 
         public static bool TryGetVisibleCellRect(
@@ -166,6 +171,29 @@ namespace ZombieCity.City.EditorTools
         static int CellJFromViewY(float viewY, float panY, float zoom, int gridH) =>
             Mathf.FloorToInt((gridH * zoom - (viewY - panY)) / zoom);
 
+        public static string ExportLayerRegion(
+            CityBakeAsset bake,
+            LayersViewerWindow.LayerKind layer,
+            CityOverlay overlays,
+            AccessConnectivity.Report pedReport,
+            AccessConnectivity.Report zomReport,
+            int i0,
+            int j0,
+            int cellW,
+            int cellH,
+            LayerExportSizeSettings settings,
+            string absolutePath)
+        {
+            var layerPixels = new Color32[bake.w * bake.h];
+            LayerViewerComposition.FillLayerPixels(bake, layer, overlays, pedReport, zomReport, layerPixels);
+            LayerExportResampler.Render(
+                layerPixels, bake.w, bake.h, i0, j0, cellW, cellH, bake.cell, settings,
+                out Color32[] outPixels, out int outW, out int outH, out float metersPerPixel, out float offsetX, out float offsetY);
+            WritePng(absolutePath, outW, outH, outPixels);
+            LogExport(bake, absolutePath, outW, outH, metersPerPixel, offsetX, offsetY);
+            return absolutePath;
+        }
+
         public static string ExportNativeRegion(
             CityBakeAsset bake,
             LayersViewerWindow.LayerKind layer,
@@ -179,18 +207,12 @@ namespace ZombieCity.City.EditorTools
             int pxPerCell,
             string absolutePath)
         {
-            int outW = cellW * pxPerCell;
-            int outH = cellH * pxPerCell;
-            var layerPixels = new Color32[bake.w * bake.h];
-            LayerViewerComposition.FillLayerPixels(bake, layer, overlays, pedReport, zomReport, layerPixels);
-
-            var outPixels = new Color32[outW * outH];
-            UpscaleRegion(layerPixels, bake.w, bake.h, i0, j0, cellW, cellH, pxPerCell, outPixels);
-            WritePng(absolutePath, outW, outH, outPixels);
-
-            float metersPerPixel = bake.cell / pxPerCell;
-            LogExport(bake, absolutePath, outW, outH, metersPerPixel, 0f, 0f);
-            return absolutePath;
+            var settings = new LayerExportSizeSettings
+            {
+                useNative = true,
+                nativePxPerCell = pxPerCell
+            };
+            return ExportLayerRegion(bake, layer, overlays, pedReport, zomReport, i0, j0, cellW, cellH, settings, absolutePath);
         }
 
         public static void UpscaleRegion(
