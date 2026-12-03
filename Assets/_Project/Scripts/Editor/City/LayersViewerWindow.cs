@@ -29,7 +29,6 @@ namespace ZombieCity.City.EditorTools
         const string ReportsImgDir = "DOC/reports/img";
         const string BakeNamePrefix = "CityBake_";
         const string ModelNamePrefix = "CityModel_";
-        const float OverlayAlpha = 0.7f;
         const float MinZoom = 0.01f;
         const float MaxZoom = 64f;
         const int MaxPreviewTexSide = 16384;
@@ -37,17 +36,6 @@ namespace ZombieCity.City.EditorTools
         const long CourtyardBuildingOsmId = 3583425;
 
         static string PrefsKeyBake => "ZombieCity.LayersViewerBakePath." + Application.dataPath.GetHashCode();
-
-        static readonly Color32 AccessObstacle = Hex("#202020");
-        static readonly Color32 AccessRoadway = Hex("#D04040");
-        static readonly Color32 AccessPedestrian = Hex("#40C080");
-
-        static readonly Color32 OvRoadRail = Hex("#FF0000");
-        static readonly Color32 OvUnmarked = Hex("#FF00FF");
-        static readonly Color32 OvCrosswalk = Hex("#FFE000");
-        static readonly Color32 OvGatePassage = Hex("#FFFFFF");
-        static readonly Color32 OvBridge = Hex("#00D1C1");
-        static readonly Color32 OvTram = Hex("#B060FF");
 
         [SerializeField] CityBakeAsset _bake;
         [SerializeField] CityModelAsset _cityModel;
@@ -91,7 +79,7 @@ namespace ZombieCity.City.EditorTools
             public double midZ;
         }
 
-        struct OverlayEnable
+        public struct OverlayEnable
         {
             public bool roadRail, unmarked, crosswalk, gatePassage, tram, bridge;
 
@@ -154,7 +142,7 @@ namespace ZombieCity.City.EditorTools
                 }
             }
 
-            if (_bake != null)
+            if (_bake != null && _cityModel == null)
             {
                 TryAssignModelFromBake();
             }
@@ -247,13 +235,7 @@ namespace ZombieCity.City.EditorTools
             DrawOverlayPanel();
             DrawExportCropPanel();
 
-            float chrome = GUILayoutUtility.GetLastRect().yMax + 4f;
-            if (chrome < 80f)
-            {
-                chrome = 248f;
-            }
-
-            Rect view = GUILayoutUtility.GetRect(position.width, Mathf.Max(120f, position.height - chrome),
+            Rect view = GUILayoutUtility.GetRect(position.width, Mathf.Max(120f, position.height),
                 GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
 
             string bakeIssue = TryGetBakeDisplayIssue();
@@ -718,148 +700,23 @@ namespace ZombieCity.City.EditorTools
                 hideFlags = HideFlags.HideAndDontSave
             };
 
-            ushort[] flags = _bake.GetFlagsArray();
             var pixels = new Color32[w * h];
-            OverlayEnable ov = OverlayToggles;
-
-            switch (_layer)
+            if (_layer == LayerKind.ComponentsPedestrian)
             {
-                case LayerKind.Access:
-                    FillAccessLayer(pixels, w, h, flags, ov);
-                    break;
-                case LayerKind.Flags:
-                    FillFlagsLayer(pixels, w, h, flags, ov);
-                    break;
-                case LayerKind.BuildingId:
-                    FillBuildingIdLayer(pixels, w, h, flags, ov);
-                    break;
-                case LayerKind.ComponentsPedestrian:
-                    EnsurePed();
-                    FillComponentsLayer(pixels, w, h, flags, ov, _pedReport);
-                    break;
-                case LayerKind.ComponentsZombie:
-                    EnsureZom();
-                    FillComponentsLayer(pixels, w, h, flags, ov, _zomReport);
-                    break;
+                EnsurePed();
             }
+            else if (_layer == LayerKind.ComponentsZombie)
+            {
+                EnsureZom();
+            }
+
+            CityOverlay overlays = LayerViewerComposition.UsesComposer(_layer)
+                ? LayerViewerComposition.ToCityOverlay(OverlayToggles)
+                : CityOverlay.None;
+            LayerViewerComposition.FillLayerPixels(_bake, _layer, overlays, _pedReport, _zomReport, pixels);
 
             _tex.SetPixels32(pixels);
             _tex.Apply(false, false);
-        }
-
-        void FillAccessLayer(Color32[] pixels, int w, int h, ushort[] flags, OverlayEnable ov)
-        {
-            byte[] a = _bake.GetAccessArray();
-            for (int j = 0; j < h; j++)
-            for (int i = 0; i < w; i++)
-            {
-                int idx = i + j * w;
-                Color32 c = a[idx] switch
-                {
-                    (byte)CityAccess.Roadway => AccessRoadway,
-                    (byte)CityAccess.Pedestrian => AccessPedestrian,
-                    _ => AccessObstacle
-                };
-                ApplyOverlay(ref c, flags[idx], ov);
-                pixels[idx] = c;
-            }
-        }
-
-        void FillFlagsLayer(Color32[] pixels, int w, int h, ushort[] flags, OverlayEnable ov)
-        {
-            for (int j = 0; j < h; j++)
-            for (int i = 0; i < w; i++)
-            {
-                int idx = i + j * w;
-                Color32 c = ExportLayersPngMenu_ColorForFlags(flags[idx]);
-                ApplyOverlay(ref c, flags[idx], ov);
-                pixels[idx] = c;
-            }
-        }
-
-        void FillBuildingIdLayer(Color32[] pixels, int w, int h, ushort[] flags, OverlayEnable ov)
-        {
-            ushort[] ids = _bake.GetBuildingIdArray();
-            for (int j = 0; j < h; j++)
-            for (int i = 0; i < w; i++)
-            {
-                int idx = i + j * w;
-                ushort id = ids[idx];
-                Color32 c = id == 0 ? Hex("#101010") : HashColor(id);
-                ApplyOverlay(ref c, flags[idx], ov);
-                pixels[idx] = c;
-            }
-        }
-
-        void FillComponentsLayer(Color32[] pixels, int w, int h, ushort[] flags, OverlayEnable ov, AccessConnectivity.Report report)
-        {
-            int[] ids = report.cellComponentId;
-            for (int j = 0; j < h; j++)
-            for (int i = 0; i < w; i++)
-            {
-                int idx = i + j * w;
-                int cid = ids[idx];
-                Color32 c = cid == 0 ? AccessObstacle : HashColor((ushort)(cid * 17));
-                ApplyOverlay(ref c, flags[idx], ov);
-                pixels[idx] = c;
-            }
-        }
-
-        static void ApplyOverlay(ref Color32 baseCol, ushort f, OverlayEnable ov)
-        {
-            if (!ov.Any)
-            {
-                return;
-            }
-
-            if (!TryGetWinningOverlayColor(f, ov, out Color32 oc))
-            {
-                return;
-            }
-
-            baseCol = Blend(baseCol, oc, OverlayAlpha);
-        }
-
-        static bool TryGetWinningOverlayColor(ushort f, OverlayEnable ov, out Color32 color)
-        {
-            color = default;
-            if (ov.roadRail && MatchesRoadRail(f))
-            {
-                color = OvRoadRail;
-                return true;
-            }
-
-            if (ov.unmarked && MatchesUnmarked(f))
-            {
-                color = OvUnmarked;
-                return true;
-            }
-
-            if (ov.crosswalk && MatchesCrosswalk(f))
-            {
-                color = OvCrosswalk;
-                return true;
-            }
-
-            if (ov.gatePassage && MatchesGatePassage(f))
-            {
-                color = OvGatePassage;
-                return true;
-            }
-
-            if (ov.tram && MatchesTram(f))
-            {
-                color = OvTram;
-                return true;
-            }
-
-            if (ov.bridge && MatchesBridge(f))
-            {
-                color = OvBridge;
-                return true;
-            }
-
-            return false;
         }
 
         static List<string> GetMatchingOverlayNames(ushort f, OverlayEnable ov)
@@ -921,16 +778,6 @@ namespace ZombieCity.City.EditorTools
 
         static bool MatchesTram(ushort f) => (f & (ushort)CellFlags.Tram) != 0;
 
-        static Color32 Blend(Color32 a, Color32 b, float t)
-        {
-            float u = 1f - t;
-            return new Color32(
-                (byte)(a.r * u + b.r * t),
-                (byte)(a.g * u + b.g * t),
-                (byte)(a.b * u + b.b * t),
-                255);
-        }
-
         void ExportCurrentFullPng()
         {
             string name = _layer.ToString().ToLowerInvariant();
@@ -981,8 +828,9 @@ namespace ZombieCity.City.EditorTools
             int ch = Math.Min(cells, _bake.h - j0);
             pxPerCell = Math.Max(pxPerCell, (400 + cw - 1) / Math.Max(1, cw));
 
-            ushort[] flags = _bake.GetFlagsArray();
-            OverlayEnable ov = OverlayToggles;
+            CityOverlay overlays = LayerViewerComposition.UsesComposer(_layer)
+                ? LayerViewerComposition.ToCityOverlay(OverlayToggles)
+                : CityOverlay.None;
             var tex = new Texture2D(cw * pxPerCell, ch * pxPerCell, TextureFormat.RGBA32, false)
             {
                 filterMode = FilterMode.Point
@@ -991,7 +839,7 @@ namespace ZombieCity.City.EditorTools
             for (int j = 0; j < ch; j++)
             for (int i = 0; i < cw; i++)
             {
-                Color32 c = SampleLayerColor(i0 + i, j0 + j, flags, ov);
+                Color32 c = SampleLayerColor(i0 + i, j0 + j, overlays);
                 for (int dy = 0; dy < pxPerCell; dy++)
                 for (int dx = 0; dx < pxPerCell; dx++)
                 {
@@ -1004,48 +852,18 @@ namespace ZombieCity.City.EditorTools
             DestroyImmediate(tex);
         }
 
-        Color32 SampleLayerColor(int i, int j, ushort[] flags, OverlayEnable ov)
+        Color32 SampleLayerColor(int i, int j, CityOverlay overlays)
         {
-            int idx = i + j * _bake.w;
-            ushort f = flags[idx];
-            Color32 c;
-            switch (_layer)
+            if (_layer == LayerKind.ComponentsPedestrian)
             {
-                case LayerKind.Flags:
-                    c = ExportLayersPngMenu_ColorForFlags(f);
-                    break;
-                case LayerKind.BuildingId:
-                {
-                    ushort id = _bake.GetBuildingId(i, j);
-                    c = id == 0 ? Hex("#101010") : HashColor(id);
-                    break;
-                }
-                case LayerKind.ComponentsPedestrian:
-                    EnsurePed();
-                    c = ComponentColor(_pedReport, idx);
-                    break;
-                case LayerKind.ComponentsZombie:
-                    EnsureZom();
-                    c = ComponentColor(_zomReport, idx);
-                    break;
-                default:
-                    c = _bake.GetAccess(i, j) switch
-                    {
-                        CityAccess.Roadway => AccessRoadway,
-                        CityAccess.Pedestrian => AccessPedestrian,
-                        _ => AccessObstacle
-                    };
-                    break;
+                EnsurePed();
+            }
+            else if (_layer == LayerKind.ComponentsZombie)
+            {
+                EnsureZom();
             }
 
-            ApplyOverlay(ref c, f, ov);
-            return c;
-        }
-
-        Color32 ComponentColor(AccessConnectivity.Report report, int idx)
-        {
-            int cid = report.cellComponentId[idx];
-            return cid == 0 ? AccessObstacle : HashColor((ushort)(cid * 17));
+            return LayerViewerComposition.SamplePixel(_bake, _layer, overlays, _pedReport, _zomReport, i, j);
         }
 
         bool TryGetPankeCenter(out double x, out double z)
@@ -1148,73 +966,6 @@ namespace ZombieCity.City.EditorTools
             }
         }
 
-        static Color32 ExportLayersPngMenu_ColorForFlags(ushort f)
-        {
-            Color32 ColEmpty = Hex("#101010");
-            Color32 ColBuilding = Hex("#3A3A3A");
-            Color32 ColWater = Hex("#2E7DFF");
-            Color32 ColBarrier = Hex("#FF7A00");
-            Color32 ColGate = Hex("#FFE000");
-            Color32 ColRail = Hex("#9A4DFF");
-            Color32 ColCrosswalk = Hex("#FFFFFF");
-            Color32 ColSidewalk = Hex("#C8C8C8");
-            Color32 ColRoad = Hex("#5A5A5A");
-            Color32 ColGreen = Hex("#3FA34D");
-            Color32 ColBridgeTint = Hex("#00D1C1");
-            Color32 baseCol = ColEmpty;
-            if ((f & (ushort)CellFlags.Building) != 0)
-            {
-                baseCol = ColBuilding;
-            }
-            else if ((f & (ushort)CellFlags.Water) != 0)
-            {
-                baseCol = ColWater;
-            }
-            else if ((f & (ushort)CellFlags.Barrier) != 0)
-            {
-                baseCol = ColBarrier;
-            }
-            else if ((f & (ushort)CellFlags.Gate) != 0)
-            {
-                baseCol = ColGate;
-            }
-            else if ((f & (ushort)CellFlags.Rail) != 0)
-            {
-                baseCol = ColRail;
-            }
-            else if ((f & (ushort)CellFlags.Crosswalk) != 0)
-            {
-                baseCol = ColCrosswalk;
-            }
-            else if ((f & (ushort)CellFlags.Tram) != 0)
-            {
-                baseCol = ColRail;
-            }
-            else if ((f & (ushort)(CellFlags.Sidewalk | CellFlags.Cycleway | CellFlags.Steps | CellFlags.SidewalkGenerated)) != 0)
-            {
-                baseCol = ColSidewalk;
-            }
-            else if ((f & (ushort)CellFlags.Road) != 0)
-            {
-                baseCol = ColRoad;
-            }
-            else if ((f & (ushort)CellFlags.Green) != 0)
-            {
-                baseCol = ColGreen;
-            }
-
-            if ((f & (ushort)CellFlags.Bridge) != 0)
-            {
-                baseCol = new Color32(
-                    (byte)(baseCol.r + (ColBridgeTint.r - baseCol.r) * 0.45f),
-                    (byte)(baseCol.g + (ColBridgeTint.g - baseCol.g) * 0.45f),
-                    (byte)(baseCol.b + (ColBridgeTint.b - baseCol.b) * 0.45f),
-                    255);
-            }
-
-            return baseCol;
-        }
-
         static string FormatFlags(CellFlags f)
         {
             if (f == CellFlags.None)
@@ -1244,21 +995,6 @@ namespace ZombieCity.City.EditorTools
             return sb.ToString();
         }
 
-        static Color32 HashColor(ushort id)
-        {
-            unchecked
-            {
-                uint x = id * 2654435761u;
-                return new Color32((byte)(40 + (x & 0x7F)), (byte)(40 + ((x >> 8) & 0x7F)), (byte)(40 + ((x >> 16) & 0x7F)), 255);
-            }
-        }
-
-        static Color32 Hex(string hex)
-        {
-            ColorUtility.TryParseHtmlString(hex, out Color c);
-            return c;
-        }
-
         /// <summary>Batch export for REPORT-003 (без оверлеев).</summary>
         public static void ExportReportImages(CityBakeAsset bake, string outDir, int scale = 1)
         {
@@ -1277,25 +1013,11 @@ namespace ZombieCity.City.EditorTools
             var ped = AccessConnectivity.Analyze(bake.Grid, bake.GetAccessArray(), bake.GetFlagsArray(), islandMin, AccessConnectivity.Mask.Pedestrian);
             var zom = AccessConnectivity.Analyze(bake.Grid, bake.GetAccessArray(), bake.GetFlagsArray(), islandMin, AccessConnectivity.Mask.Zombie);
 
-            WriteScaled(bake, Path.Combine(outDir, "access.png"), scale, (i, j) =>
-            {
-                return bake.GetAccess(i, j) switch
-                {
-                    CityAccess.Roadway => AccessRoadway,
-                    CityAccess.Pedestrian => AccessPedestrian,
-                    _ => AccessObstacle
-                };
-            });
-            WriteScaled(bake, Path.Combine(outDir, "components_pedestrian.png"), scale, (i, j) =>
-            {
-                int id = ped.cellComponentId[i + j * bake.w];
-                return id == 0 ? AccessObstacle : HashColor((ushort)(id * 17));
-            });
-            WriteScaled(bake, Path.Combine(outDir, "components_zombie.png"), scale, (i, j) =>
-            {
-                int id = zom.cellComponentId[i + j * bake.w];
-                return id == 0 ? AccessObstacle : HashColor((ushort)(id * 17));
-            });
+            WriteScaledLayer(bake, Path.Combine(outDir, "access.png"), scale, LayerKind.Access, CityOverlay.None, null, null);
+            WriteScaledLayer(bake, Path.Combine(outDir, "components_pedestrian.png"), scale, LayerKind.ComponentsPedestrian,
+                CityOverlay.None, ped, null);
+            WriteScaledLayer(bake, Path.Combine(outDir, "components_zombie.png"), scale, LayerKind.ComponentsZombie,
+                CityOverlay.None, null, zom);
 
             const int cropCells = 100;
             const int px = 4;
@@ -1311,14 +1033,21 @@ namespace ZombieCity.City.EditorTools
             return (i, j);
         }
 
-        static void WriteScaled(CityBakeAsset bake, string path, int scale, Func<int, int, Color32> color)
+        static void WriteScaledLayer(
+            CityBakeAsset bake,
+            string path,
+            int scale,
+            LayerKind layer,
+            CityOverlay overlays,
+            AccessConnectivity.Report pedReport,
+            AccessConnectivity.Report zomReport)
         {
             int w = bake.w, h = bake.h;
             var tex = new Texture2D(w * scale, h * scale, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point };
             for (int j = 0; j < h; j++)
             for (int i = 0; i < w; i++)
             {
-                Color32 c = color(i, j);
+                Color32 c = LayerViewerComposition.SamplePixel(bake, layer, overlays, pedReport, zomReport, i, j);
                 for (int dy = 0; dy < scale; dy++)
                 for (int dx = 0; dx < scale; dx++)
                 {
@@ -1347,12 +1076,8 @@ namespace ZombieCity.City.EditorTools
             for (int j = 0; j < ch; j++)
             for (int i = 0; i < cw; i++)
             {
-                Color32 c = bake.GetAccess(i0 + i, j0 + j) switch
-                {
-                    CityAccess.Roadway => AccessRoadway,
-                    CityAccess.Pedestrian => AccessPedestrian,
-                    _ => AccessObstacle
-                };
+                Color32 c = LayerViewerComposition.SamplePixel(
+                    bake, LayerKind.Access, CityOverlay.None, null, null, i0 + i, j0 + j);
                 for (int dy = 0; dy < pxPerCell; dy++)
                 for (int dx = 0; dx < pxPerCell; dx++)
                 {
