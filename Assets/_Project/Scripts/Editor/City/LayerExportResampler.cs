@@ -37,7 +37,9 @@ namespace ZombieCity.City.EditorTools
             out int outH,
             out float metersPerPixel,
             out float offsetX,
-            out float offsetY)
+            out float offsetY,
+            out int contentW,
+            out int contentH)
         {
             var region = new Color32[cellW * cellH];
             for (int j = 0; j < cellH; j++)
@@ -58,11 +60,13 @@ namespace ZombieCity.City.EditorTools
                 LayerExporter.UpscaleRegion(gridColors, gridW, gridH, i0, j0, cellW, cellH, px, pixels);
                 metersPerPixel = cellMeters / px;
                 offsetX = offsetY = 0f;
+                contentW = outW;
+                contentH = outH;
                 return;
             }
 
             int preset = Mathf.Clamp(settings.presetSize, PresetSizes[0], PresetSizes[PresetSizes.Length - 1]);
-            ComputeContentSize(cellW, cellH, preset, settings.squareCanvas, out int contentW, out int contentH, out outW, out outH);
+            ComputeContentSize(cellW, cellH, preset, settings.squareCanvas, out contentW, out contentH, out outW, out outH);
             var content = new Color32[contentW * contentH];
             bool upsampling = contentW > cellW || contentH > cellH;
             if (settings.resample == LayerExportResampleMode.Average && !upsampling)

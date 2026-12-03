@@ -188,8 +188,9 @@ namespace ZombieCity.City.EditorTools
             LayerViewerComposition.FillLayerPixels(bake, layer, overlays, pedReport, zomReport, layerPixels);
             LayerExportResampler.Render(
                 layerPixels, bake.w, bake.h, i0, j0, cellW, cellH, bake.cell, settings,
-                out Color32[] outPixels, out int outW, out int outH, out float metersPerPixel, out float offsetX, out float offsetY);
-            FlipRasterNorthUpInPlace(outPixels, outW, outH, offsetX, offsetY, settings.squareCanvas);
+                out Color32[] outPixels, out int outW, out int outH, out float metersPerPixel, out float offsetX, out float offsetY,
+                out int contentW, out int contentH);
+            FlipRasterNorthUpInPlace(outPixels, outW, outH, offsetX, offsetY, contentW, contentH);
             WritePng(absolutePath, outW, outH, outPixels);
             LogExport(bake, absolutePath, outW, outH, metersPerPixel, offsetX, offsetY);
             return absolutePath;
@@ -248,41 +249,43 @@ namespace ZombieCity.City.EditorTools
             }
         }
 
-        /// <summary>Сетка j=0 север → верх PNG (SetPixels32: y=0 низ картинки).</summary>
+        /// <summary>Raster в DOC/reports/img — прежняя ориентация (без north-up flip слоёв §5).</summary>
         public static void WritePngFromGridColors(string absolutePath, int w, int h, Color32[] gridOrderPixels)
         {
-            var buf = new Color32[gridOrderPixels.Length];
-            Array.Copy(gridOrderPixels, buf, buf.Length);
-            VerticalFlipInPlace(buf, w, h);
-            WritePng(absolutePath, w, h, buf);
+            WritePng(absolutePath, w, h, gridOrderPixels);
         }
 
-        /// <summary>Переворот только полосы карты: j=0 север → верх PNG (PIL y=0 = GetPixel y=h-1).</summary>
+        /// <summary>Переворот полосы растра [destY, destY+contentH): j=0 север → верх PNG (PIL y=0).</summary>
         public static void FlipRasterNorthUpInPlace(
             Color32[] pixels,
             int w,
             int h,
             float offsetX,
             float offsetY,
-            bool squareCanvas)
+            int contentW,
+            int contentH)
         {
-            int y0 = Mathf.Clamp(Mathf.RoundToInt(offsetY), 0, h);
-            int y1 = h;
-            if (squareCanvas && offsetX >= 0f && offsetY >= 0f)
+            int y0;
+            int y1;
+            if (contentH <= 0 || contentW <= 0)
             {
-                int contentH = Mathf.RoundToInt(h - 2f * offsetY);
-                int contentW = Mathf.RoundToInt(w - 2f * offsetX);
-                if (contentH > 0 && contentW > 0 && contentH <= h && contentW <= w)
-                {
-                    y0 = Mathf.Clamp(Mathf.RoundToInt(offsetY), 0, h - 1);
-                    y1 = Mathf.Min(h, y0 + contentH);
-                }
+                y0 = 0;
+                y1 = h;
+            }
+            else if (Mathf.Approximately(offsetX, 0f) && Mathf.Approximately(offsetY, 0f)
+                     && contentW == w && contentH == h)
+            {
+                y0 = 0;
+                y1 = h;
+            }
+            else
+            {
+                y0 = Mathf.Clamp(Mathf.RoundToInt(offsetY), 0, Mathf.Max(0, h - 1));
+                y1 = Mathf.Clamp(y0 + contentH, 0, h);
             }
 
-            int count = y1 - y0;
-            if (count < 2)
+            if (y1 - y0 < 2)
             {
-                VerticalFlipRows(pixels, w, h, 0, h);
                 return;
             }
 
