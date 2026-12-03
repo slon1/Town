@@ -69,8 +69,18 @@ namespace ZombieCity.City.EditorTools
         [SerializeField] int _islandMin = 200;
 
         bool _pendingFit;
+        Rect _lastMapViewRect;
 
         static int s_batchExportDepth;
+
+        static readonly LayerKind[] AllExportLayers =
+        {
+            LayerKind.Access,
+            LayerKind.Flags,
+            LayerKind.BuildingId,
+            LayerKind.ComponentsPedestrian,
+            LayerKind.ComponentsZombie
+        };
 
         struct CrossingEntry
         {
@@ -237,6 +247,7 @@ namespace ZombieCity.City.EditorTools
 
             Rect view = GUILayoutUtility.GetRect(position.width, 120f,
                 GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
+            _lastMapViewRect = view;
 
             string bakeIssue = TryGetBakeDisplayIssue();
             if (bakeIssue != null)
@@ -297,11 +308,6 @@ namespace ZombieCity.City.EditorTools
                 Repaint();
             }
 
-            if (GUILayout.Button("Export layer", EditorStyles.toolbarButton, GUILayout.Width(82)))
-            {
-                ExportCurrentFullPng();
-            }
-
             GUILayout.FlexibleSpace();
             EditorGUILayout.EndHorizontal();
         }
@@ -359,6 +365,8 @@ namespace ZombieCity.City.EditorTools
         void DrawExportCropPanel()
         {
             EditorGUILayout.BeginVertical(EditorStyles.helpBox);
+            DrawLayerExportPanel();
+
             EditorGUILayout.LabelField("Export crop", EditorStyles.boldLabel);
 
             EditorGUILayout.BeginHorizontal();
@@ -375,10 +383,19 @@ namespace ZombieCity.City.EditorTools
                 _cropCenterZ = (float)_lastCursorZ;
             }
 
+            string cropBlock = TryGetParametricCropBlockReason();
+            if (cropBlock != null)
+            {
+                EditorGUILayout.HelpBox(cropBlock, MessageType.Info);
+            }
+
+            GUI.enabled = cropBlock == null && _bake != null;
             if (GUILayout.Button("Export PNG", GUILayout.Width(88)))
             {
                 ExportParametricCrop();
             }
+
+            GUI.enabled = true;
 
             EditorGUILayout.EndHorizontal();
 
@@ -442,6 +459,242 @@ namespace ZombieCity.City.EditorTools
             }
 
             EditorGUILayout.EndVertical();
+        }
+
+        void DrawLayerExportPanel()
+        {
+            EditorGUILayout.LabelField("Export layers (Native)", EditorStyles.boldLabel);
+            string fullBlock = GetFullLayerNativeBlockReason();
+            string visibleBlock = GetVisibleAreaNativeBlockReason();
+            if (fullBlock != null)
+            {
+                EditorGUILayout.HelpBox(fullBlock, MessageType.Info);
+            }
+
+            if (visibleBlock != null)
+            {
+                EditorGUILayout.HelpBox(visibleBlock, MessageType.Info);
+            }
+
+            EditorGUILayout.BeginHorizontal();
+            bool canFull = fullBlock == null && _bake != null;
+            GUI.enabled = canFull;
+            if (GUILayout.Button("Export current", GUILayout.Width(110)))
+            {
+                ExportCurrentLayerNative();
+            }
+
+            if (GUILayout.Button("Export all layers", GUILayout.Width(118)))
+            {
+                ExportAllLayersNative();
+            }
+
+            GUI.enabled = visibleBlock == null && _bake != null;
+            if (GUILayout.Button("Export visible area", GUILayout.Width(132)))
+            {
+                ExportVisibleAreaNative();
+            }
+
+            GUI.enabled = true;
+            EditorGUILayout.EndHorizontal();
+        }
+
+        string GetFullLayerNativeBlockReason()
+        {
+            if (_bake == null)
+            {
+                return "Назначьте CityBakeAsset.";
+            }
+
+            if (TryGetBakeDisplayIssue() != null)
+            {
+                return TryGetBakeDisplayIssue();
+            }
+
+            int pw = _bake.w * _cropPxPerCell;
+            int ph = _bake.h * _cropPxPerCell;
+            if (!LayerExporter.TryGetNativePixelSize(_bake.w, _bake.h, _cropPxPerCell, out _, out _))
+            {
+                return LayerExporter.DescribeNativeLimit(pw, ph);
+            }
+
+            return null;
+        }
+
+        string GetVisibleAreaNativeBlockReason()
+        {
+            if (_bake == null || TryGetBakeDisplayIssue() != null)
+            {
+                return GetFullLayerNativeBlockReason();
+            }
+
+            if (!LayerExporter.TryGetVisibleCellRect(
+                    _lastMapViewRect, _pan, _zoom, _bake.w, _bake.h, out _, out _, out int cw, out int ch))
+            {
+                return "Видимая область карты пуста — нажмите Fit или уменьшите zoom.";
+            }
+
+            if (!LayerExporter.TryGetNativePixelSize(cw, ch, _cropPxPerCell, out _, out _))
+            {
+                return LayerExporter.DescribeNativeLimit(cw * _cropPxPerCell, ch * _cropPxPerCell);
+            }
+
+            return null;
+        }
+
+        string GetCropNativeBlockReason(int cellW, int cellH, int pxPerCell)
+        {
+            if (!LayerExporter.TryGetNativePixelSize(cellW, cellH, pxPerCell, out _, out _))
+            {
+                return LayerExporter.DescribeNativeLimit(cellW * pxPerCell, cellH * pxPerCell);
+            }
+
+            return null;
+        }
+
+        void ExportCurrentLayerNative()
+        {
+            if (GetFullLayerNativeBlockReason() != null)
+            {
+                return;
+            }
+
+            if (_bake.access == null || _bake.access.Length != _bake.w * _bake.h)
+            {
+                _bake.RebuildAccessFromFlags();
+            }
+
+            CityOverlay overlays = LayerViewerComposition.UsesComposer(_layer)
+                ? LayerViewerComposition.ToCityOverlay(OverlayToggles)
+                : CityOverlay.None;
+            EnsureLayerReports();
+            string overlaySuffix = LayerViewerComposition.UsesComposer(_layer)
+                ? LayerExporter.BuildOverlaySuffix(OverlayToggles)
+                : string.Empty;
+            string sizeTag = LayerExporter.NativeSizeTag(_cropPxPerCell);
+            string fileName = LayerExporter.BuildLayerFileName(LayerExporter.LayerFileStem(_layer), overlaySuffix, sizeTag);
+            string path = Path.Combine(LayerExporter.GetExportDirectory(_bake), fileName);
+            LayerExporter.ExportNativeRegion(
+                _bake, _layer, overlays, _pedReport, _zomReport, 0, 0, _bake.w, _bake.h, _cropPxPerCell, path);
+        }
+
+        void ExportAllLayersNative()
+        {
+            if (GetFullLayerNativeBlockReason() != null)
+            {
+                return;
+            }
+
+            if (_bake.access == null || _bake.access.Length != _bake.w * _bake.h)
+            {
+                _bake.RebuildAccessFromFlags();
+            }
+
+            string dir = LayerExporter.GetExportDirectory(_bake);
+            string overlaySuffix = LayerExporter.BuildOverlaySuffix(OverlayToggles);
+            string sizeTag = LayerExporter.NativeSizeTag(_cropPxPerCell);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                EditorUtility.DisplayProgressBar("Export layers", "Подготовка…", 0.02f);
+                for (int n = 0; n < AllExportLayers.Length; n++)
+                {
+                    LayerKind lk = AllExportLayers[n];
+                    float prog = (n + 1f) / (AllExportLayers.Length + 1f);
+                    EditorUtility.DisplayProgressBar("Export layers", lk.ToString(), prog);
+                    if (lk == LayerKind.ComponentsPedestrian)
+                    {
+                        EnsurePedForExport(prog);
+                    }
+                    else if (lk == LayerKind.ComponentsZombie)
+                    {
+                        EnsureZomForExport(prog);
+                    }
+
+                    CityOverlay overlays = LayerViewerComposition.UsesComposer(lk)
+                        ? LayerViewerComposition.ToCityOverlay(OverlayToggles)
+                        : CityOverlay.None;
+                    string layerSuffix = LayerViewerComposition.UsesComposer(lk) ? overlaySuffix : string.Empty;
+                    string fileName = LayerExporter.BuildLayerFileName(LayerExporter.LayerFileStem(lk), layerSuffix, sizeTag);
+                    string path = Path.Combine(dir, fileName);
+                    LayerExporter.ExportNativeRegion(
+                        _bake, lk, overlays, _pedReport, _zomReport, 0, 0, _bake.w, _bake.h, _cropPxPerCell, path);
+                }
+            }
+            finally
+            {
+                EditorUtility.ClearProgressBar();
+                sw.Stop();
+                Debug.Log(FormattableString.Invariant(
+                    $"[City] Export all layers (Native): {dir}  wall={sw.Elapsed.TotalSeconds:F1}s"));
+            }
+        }
+
+        void ExportVisibleAreaNative()
+        {
+            if (GetVisibleAreaNativeBlockReason() != null)
+            {
+                return;
+            }
+
+            LayerExporter.TryGetVisibleCellRect(
+                _lastMapViewRect, _pan, _zoom, _bake.w, _bake.h, out int i0, out int j0, out int cw, out int ch);
+            if (_bake.access == null || _bake.access.Length != _bake.w * _bake.h)
+            {
+                _bake.RebuildAccessFromFlags();
+            }
+
+            CityOverlay overlays = LayerViewerComposition.UsesComposer(_layer)
+                ? LayerViewerComposition.ToCityOverlay(OverlayToggles)
+                : CityOverlay.None;
+            EnsureLayerReports();
+            string overlaySuffix = LayerViewerComposition.UsesComposer(_layer)
+                ? LayerExporter.BuildOverlaySuffix(OverlayToggles)
+                : string.Empty;
+            string sizeTag = LayerExporter.NativeSizeTag(_cropPxPerCell);
+            string fileName = LayerExporter.BuildVisibleAreaFileName(
+                LayerExporter.LayerFileStem(_layer), overlaySuffix, i0, j0, cw, ch, sizeTag);
+            string path = Path.Combine(LayerExporter.GetExportDirectory(_bake), fileName);
+            LayerExporter.ExportNativeRegion(
+                _bake, _layer, overlays, _pedReport, _zomReport, i0, j0, cw, ch, _cropPxPerCell, path);
+        }
+
+        void EnsureLayerReports()
+        {
+            if (_layer == LayerKind.ComponentsPedestrian)
+            {
+                EnsurePed();
+            }
+            else if (_layer == LayerKind.ComponentsZombie)
+            {
+                EnsureZom();
+            }
+        }
+
+        void EnsurePedForExport(float progress)
+        {
+            if (_pedReport != null)
+            {
+                return;
+            }
+
+            EditorUtility.DisplayProgressBar("Export layers", "ComponentsPedestrian (связность)…", progress);
+            _pedReport = AccessConnectivity.Analyze(
+                _bake.Grid, _bake.GetAccessArray(), _bake.GetFlagsArray(), _islandMin,
+                AccessConnectivity.Mask.Pedestrian);
+        }
+
+        void EnsureZomForExport(float progress)
+        {
+            if (_zomReport != null)
+            {
+                return;
+            }
+
+            EditorUtility.DisplayProgressBar("Export layers", "ComponentsZombie (связность)…", progress);
+            _zomReport = AccessConnectivity.Analyze(
+                _bake.Grid, _bake.GetAccessArray(), _bake.GetFlagsArray(), _islandMin,
+                AccessConnectivity.Mask.Zombie);
         }
 
         void HandleViewInput(Rect view)
@@ -778,82 +1031,107 @@ namespace ZombieCity.City.EditorTools
 
         static bool MatchesTram(ushort f) => (f & (ushort)CellFlags.Tram) != 0;
 
-        void ExportCurrentFullPng()
+        string TryGetParametricCropBlockReason()
         {
-            string name = _layer.ToString().ToLowerInvariant();
-            string path = EditorUtility.SaveFilePanel("Export layer PNG", ProjectReportsDir(), name, "png");
-            if (string.IsNullOrEmpty(path))
+            if (_bake == null || TryGetBakeDisplayIssue() != null)
             {
-                return;
+                return null;
             }
 
-            File.WriteAllBytes(path, _tex.EncodeToPNG());
-            Debug.Log("[City] Layers Viewer exported " + path);
+            if (!TryGetCropCells(_cropCenterX, _cropCenterZ, _cropSizeM, out _, out _, out int cw, out int ch, out int px))
+            {
+                return null;
+            }
+
+            return GetCropNativeBlockReason(cw, ch, px);
+        }
+
+        bool TryGetCropCells(
+            double centerX,
+            double centerZ,
+            float sizeM,
+            out int i0,
+            out int j0,
+            out int cw,
+            out int ch,
+            out int pxPerCell)
+        {
+            i0 = j0 = cw = ch = 0;
+            pxPerCell = _cropPxPerCell;
+            if (_bake == null)
+            {
+                return false;
+            }
+
+            float cell = _bake.cell;
+            int cells = Math.Max(1, (int)Math.Round(sizeM / cell));
+            double half = sizeM * 0.5;
+            var origin = new Vec2d(centerX - half, centerZ - half);
+            _bake.Grid.WorldToCell(origin, out i0, out j0);
+            i0 = Mathf.Clamp(i0, 0, Math.Max(0, _bake.w - cells));
+            j0 = Mathf.Clamp(j0, 0, Math.Max(0, _bake.h - cells));
+            cw = Math.Min(cells, _bake.w - i0);
+            ch = Math.Min(cells, _bake.h - j0);
+            pxPerCell = Math.Max(pxPerCell, (400 + cw - 1) / Math.Max(1, cw));
+            return cw > 0 && ch > 0;
         }
 
         void ExportParametricCrop()
         {
+            if (_bake == null || TryGetParametricCropBlockReason() != null)
+            {
+                return;
+            }
+
             int ix = (int)Math.Round(_cropCenterX);
             int iz = (int)Math.Round(_cropCenterZ);
             int isize = Math.Max(1, (int)Math.Round(_cropSizeM));
-            string name = FormattableString.Invariant($"crop_x{ix}_z{iz}_{isize}m_{_cropPxPerCell}px.png");
-            string path = Path.Combine(ProjectReportsDir(), name);
-            WriteCropPng(path, _cropCenterX, _cropCenterZ, _cropSizeM, _cropPxPerCell);
-            Debug.Log("[City] Exported crop " + path);
+            TryGetCropCells(_cropCenterX, _cropCenterZ, _cropSizeM, out _, out _, out _, out _, out int px);
+            string name = FormattableString.Invariant($"crop_x{ix}_z{iz}_{isize}m_{px}px.png");
+            string path = Path.Combine(LayerExporter.GetExportDirectory(_bake), name);
+            WriteCropPng(path, _cropCenterX, _cropCenterZ, _cropSizeM, _cropPxPerCell, toReportsDir: false);
         }
 
-        void ExportNamedCrop(string fileName, double centerX, double centerZ)
+        void ExportNamedCrop(string fileName, double centerX, double centerZ, bool toReportsDir = false)
         {
-            string path = Path.Combine(ProjectReportsDir(), fileName);
-            WriteCropPng(path, centerX, centerZ, _cropSizeM, _cropPxPerCell);
-            Debug.Log("[City] Preset crop " + path);
+            string dir = toReportsDir ? ProjectReportsDir() : LayerExporter.GetExportDirectory(_bake);
+            string path = Path.Combine(dir, fileName);
+            WriteCropPng(path, centerX, centerZ, _cropSizeM, _cropPxPerCell, toReportsDir);
         }
 
-        void WriteCropPng(string path, double centerX, double centerZ, float sizeM, int pxPerCell)
+        void WriteCropPng(
+            string path,
+            double centerX,
+            double centerZ,
+            float sizeM,
+            int pxPerCell,
+            bool toReportsDir)
         {
             if (_bake == null)
             {
                 return;
             }
 
-            Directory.CreateDirectory(Path.GetDirectoryName(path));
-            float cell = _bake.cell;
-            int cells = Math.Max(1, (int)Math.Round(sizeM / cell));
-            double half = sizeM * 0.5;
-            var origin = new Vec2d(centerX - half, centerZ - half);
-            _bake.Grid.WorldToCell(origin, out int i0, out int j0);
-            i0 = Mathf.Clamp(i0, 0, Math.Max(0, _bake.w - cells));
-            j0 = Mathf.Clamp(j0, 0, Math.Max(0, _bake.h - cells));
-            int cw = Math.Min(cells, _bake.w - i0);
-            int ch = Math.Min(cells, _bake.h - j0);
-            pxPerCell = Math.Max(pxPerCell, (400 + cw - 1) / Math.Max(1, cw));
+            if (!TryGetCropCells(centerX, centerZ, sizeM, out int i0, out int j0, out int cw, out int ch, out pxPerCell))
+            {
+                return;
+            }
+
+            string block = GetCropNativeBlockReason(cw, ch, pxPerCell);
+            if (block != null)
+            {
+                Debug.LogWarning("[City] " + block);
+                return;
+            }
+
+            if (_bake.access == null || _bake.access.Length != _bake.w * _bake.h)
+            {
+                _bake.RebuildAccessFromFlags();
+            }
 
             CityOverlay overlays = LayerViewerComposition.UsesComposer(_layer)
                 ? LayerViewerComposition.ToCityOverlay(OverlayToggles)
                 : CityOverlay.None;
-            var tex = new Texture2D(cw * pxPerCell, ch * pxPerCell, TextureFormat.RGBA32, false)
-            {
-                filterMode = FilterMode.Point
-            };
-
-            for (int j = 0; j < ch; j++)
-            for (int i = 0; i < cw; i++)
-            {
-                Color32 c = SampleLayerColor(i0 + i, j0 + j, overlays);
-                for (int dy = 0; dy < pxPerCell; dy++)
-                for (int dx = 0; dx < pxPerCell; dx++)
-                {
-                    tex.SetPixel(i * pxPerCell + dx, j * pxPerCell + dy, c);
-                }
-            }
-
-            tex.Apply();
-            File.WriteAllBytes(path, tex.EncodeToPNG());
-            DestroyImmediate(tex);
-        }
-
-        Color32 SampleLayerColor(int i, int j, CityOverlay overlays)
-        {
             if (_layer == LayerKind.ComponentsPedestrian)
             {
                 EnsurePed();
@@ -863,7 +1141,11 @@ namespace ZombieCity.City.EditorTools
                 EnsureZom();
             }
 
-            return LayerViewerComposition.SamplePixel(_bake, _layer, overlays, _pedReport, _zomReport, i, j);
+            LayerExporter.ExportNativeRegion(
+                _bake, _layer, overlays, _pedReport, _zomReport, i0, j0, cw, ch, pxPerCell, path);
+            Debug.Log(toReportsDir
+                ? "[City] Preset crop " + path
+                : "[City] Exported crop " + path);
         }
 
         bool TryGetPankeCenter(out double x, out double z)
@@ -1117,14 +1399,14 @@ namespace ZombieCity.City.EditorTools
                 var sb = new StringBuilder();
                 if (window.HasModel && window.TryGetPankeCenter(out double px, out double pz))
                 {
-                    window.ExportNamedCrop("crop_panke_osloer.png", px, pz);
+                    window.ExportNamedCrop("crop_panke_osloer.png", px, pz, toReportsDir: true);
                     sb.AppendLine("crop_panke_osloer.png");
                 }
 
-                window.ExportNamedCrop("crop_prinzenallee_88_49.png", 88, 49);
+                window.ExportNamedCrop("crop_prinzenallee_88_49.png", 88, 49, toReportsDir: true);
                 sb.AppendLine("crop_prinzenallee_88_49.png");
                 BuildingCenterWorld(bake, CourtyardBuildingOsmId, out double bx, out double bz);
-                window.ExportNamedCrop("crop_courtyard_3583425.png", bx, bz);
+                window.ExportNamedCrop("crop_courtyard_3583425.png", bx, bz, toReportsDir: true);
                 sb.AppendLine("crop_courtyard_3583425.png");
 
                 if (window._crossings.Length > 0)
@@ -1143,7 +1425,7 @@ namespace ZombieCity.City.EditorTools
                     }
 
                     string fn = FormattableString.Invariant($"crop_crossing_{pick.osmId}.png");
-                    window.ExportNamedCrop(fn, pick.midX, pick.midZ);
+                    window.ExportNamedCrop(fn, pick.midX, pick.midZ, toReportsDir: true);
                     sb.AppendLine(fn);
                 }
 

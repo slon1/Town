@@ -137,6 +137,9 @@ crashlytics-build.properties
 # Auto-generated cache in Assets folder
 /[Aa]ssets/[Ss]ceneDependencyCache*
 
+# Layer Viewer PNG exports (ADR-005 §5)
+/Exports/
+
 # Alternate district Overpass export + bake (local only; CityBake_export(1) > GitHub 100 MB)
 /Assets/Source/export(1).osm
 /Assets/Source/export(1).osm.meta
