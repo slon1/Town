@@ -28,8 +28,13 @@ namespace ZombieCity.City.EditorTools
         const string DefaultModel = "Assets/_Project/City/Baked/CityModel_map.asset";
         const string ReportsImgDir = "DOC/reports/img";
         const float OverlayAlpha = 0.7f;
+        const float MinZoom = 0.01f;
+        const float MaxZoom = 64f;
+        const int MaxPreviewTexSide = 16384;
         const long PankeWaterwayOsmId = 28777932;
         const long CourtyardBuildingOsmId = 3583425;
+
+        static string PrefsKeyBake => "ZombieCity.LayersViewerBakePath." + Application.dataPath.GetHashCode();
 
         static readonly Color32 AccessObstacle = Hex("#202020");
         static readonly Color32 AccessRoadway = Hex("#D04040");
@@ -42,36 +47,38 @@ namespace ZombieCity.City.EditorTools
         static readonly Color32 OvBridge = Hex("#00D1C1");
         static readonly Color32 OvTram = Hex("#B060FF");
 
-        CityBakeAsset _bake;
-        CityModelAsset _cityModel;
-        LayerKind _layer = LayerKind.Access;
+        [SerializeField] CityBakeAsset _bake;
+        [SerializeField] CityModelAsset _cityModel;
+        [SerializeField] LayerKind _layer = LayerKind.Access;
 
-        bool _ovRoadRail = true;
-        bool _ovUnmarked;
-        bool _ovCrosswalk = true;
-        bool _ovGatePassage;
-        bool _ovBridge = true;
-        bool _ovTram = true;
+        [SerializeField] bool _ovRoadRail = true;
+        [SerializeField] bool _ovUnmarked;
+        [SerializeField] bool _ovCrosswalk = true;
+        [SerializeField] bool _ovGatePassage;
+        [SerializeField] bool _ovBridge = true;
+        [SerializeField] bool _ovTram = true;
 
         Texture2D _tex;
-        float _zoom = 1f;
-        Vector2 _pan;
+        [SerializeField] float _zoom = 1f;
+        [SerializeField] Vector2 _pan;
         int _hoverI = -1, _hoverJ = -1;
         double _lastCursorX;
         double _lastCursorZ;
         bool _hasCursorWorld;
 
-        float _cropCenterX;
-        float _cropCenterZ;
-        float _cropSizeM = 50f;
-        int _cropPxPerCell = 4;
+        [SerializeField] float _cropCenterX;
+        [SerializeField] float _cropCenterZ;
+        [SerializeField] float _cropSizeM = 50f;
+        [SerializeField] int _cropPxPerCell = 4;
 
         CrossingEntry[] _crossings = Array.Empty<CrossingEntry>();
-        int _crossingIndex;
+        [SerializeField] int _crossingIndex;
 
         AccessConnectivity.Report _pedReport;
         AccessConnectivity.Report _zomReport;
-        int _islandMin = 200;
+        [SerializeField] int _islandMin = 200;
+
+        bool _pendingFit;
 
         struct CrossingEntry
         {
@@ -123,13 +130,19 @@ namespace ZombieCity.City.EditorTools
             _ovTram = true;
             _ovBridge = false;
             Reload();
+            RequestFit();
         }
 
         void OnEnable()
         {
             if (_bake == null)
             {
-                _bake = AssetDatabase.LoadAssetAtPath<CityBakeAsset>(DefaultBake);
+                string bakePath = EditorPrefs.GetString(PrefsKeyBake, DefaultBake);
+                _bake = AssetDatabase.LoadAssetAtPath<CityBakeAsset>(bakePath);
+                if (_bake == null)
+                {
+                    _bake = AssetDatabase.LoadAssetAtPath<CityBakeAsset>(DefaultBake);
+                }
             }
 
             if (_cityModel == null)
@@ -139,6 +152,7 @@ namespace ZombieCity.City.EditorTools
 
             ReloadCrossings();
             Reload();
+            RequestFit();
         }
 
         void OnDisable()
@@ -220,15 +234,31 @@ namespace ZombieCity.City.EditorTools
             DrawOverlayPanel();
             DrawExportCropPanel();
 
-            if (_bake == null || _tex == null)
-            {
-                EditorGUILayout.HelpBox("Назначьте CityBakeAsset (Bake Grid).", MessageType.Info);
-                return;
-            }
-
             float chrome = 248f;
             Rect view = GUILayoutUtility.GetRect(position.width, Mathf.Max(120f, position.height - chrome),
                 GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
+
+            string bakeIssue = TryGetBakeDisplayIssue();
+            if (bakeIssue != null)
+            {
+                EditorGUILayout.HelpBox(bakeIssue, MessageType.Warning);
+                return;
+            }
+
+            if (_tex == null)
+            {
+                EditorGUILayout.HelpBox(
+                    $"Не удалось создать текстуру превью для {_bake.name} ({_bake.w}×{_bake.h}).",
+                    MessageType.Warning);
+                return;
+            }
+
+            if (_pendingFit)
+            {
+                FitToView(view);
+                _pendingFit = false;
+            }
+
             HandleViewInput(view);
             DrawMap(view);
             DrawTooltip(view);
@@ -241,7 +271,9 @@ namespace ZombieCity.City.EditorTools
             if (newBake != _bake)
             {
                 _bake = newBake;
+                SaveBakePathPrefs();
                 Reload();
+                RequestFit();
             }
 
             var newLayer = (LayerKind)EditorGUILayout.EnumPopup(_layer, GUILayout.Width(140));
@@ -254,6 +286,13 @@ namespace ZombieCity.City.EditorTools
             if (GUILayout.Button("Reload", EditorStyles.toolbarButton, GUILayout.Width(52)))
             {
                 Reload();
+                RequestFit();
+            }
+
+            if (GUILayout.Button("Fit", EditorStyles.toolbarButton, GUILayout.Width(36)))
+            {
+                RequestFit();
+                Repaint();
             }
 
             if (GUILayout.Button("Export layer", EditorStyles.toolbarButton, GUILayout.Width(82)))
@@ -381,10 +420,17 @@ namespace ZombieCity.City.EditorTools
                 return;
             }
 
+            if (e.type == EventType.KeyDown && e.keyCode == KeyCode.F)
+            {
+                FitToView(view);
+                e.Use();
+                Repaint();
+            }
+
             if (e.type == EventType.ScrollWheel)
             {
                 float old = _zoom;
-                _zoom = Mathf.Clamp(_zoom * (e.delta.y > 0 ? 0.9f : 1.1f), 0.25f, 32f);
+                _zoom = Mathf.Clamp(_zoom * (e.delta.y > 0 ? 0.9f : 1.1f), MinZoom, MaxZoom);
                 Vector2 local = e.mousePosition - view.position;
                 _pan = local - (local - _pan) * (_zoom / old);
                 e.Use();
@@ -491,10 +537,78 @@ namespace ZombieCity.City.EditorTools
             return _bake.Grid.InBounds(i, j);
         }
 
+        void SaveBakePathPrefs()
+        {
+            if (_bake == null)
+            {
+                return;
+            }
+
+            string path = AssetDatabase.GetAssetPath(_bake);
+            if (!string.IsNullOrEmpty(path))
+            {
+                EditorPrefs.SetString(PrefsKeyBake, path);
+            }
+        }
+
+        void RequestFit()
+        {
+            _pendingFit = true;
+        }
+
+        void FitToView(Rect view)
+        {
+            if (_bake == null || _tex == null || view.width < 1f || view.height < 1f)
+            {
+                return;
+            }
+
+            float zw = view.width / _bake.w;
+            float zh = view.height / _bake.h;
+            _zoom = Mathf.Clamp(Mathf.Min(zw, zh), MinZoom, MaxZoom);
+            float mw = _bake.w * _zoom;
+            float mh = _bake.h * _zoom;
+            _pan = new Vector2((view.width - mw) * 0.5f, (view.height - mh) * 0.5f);
+        }
+
+        string TryGetBakeDisplayIssue()
+        {
+            if (_bake == null)
+            {
+                return "Назначьте CityBakeAsset (Bake Grid).";
+            }
+
+            if (_bake.w <= 0 || _bake.h <= 0)
+            {
+                return $"Bake «{_bake.name}»: сетка {_bake.w}×{_bake.h} — нет данных для отображения.";
+            }
+
+            if (_bake.flagsBytes == null || _bake.flagsBytes.Length == 0)
+            {
+                return $"Bake «{_bake.name}» ({_bake.w}×{_bake.h}): пустой flagsBytes — перебейк или проверьте ассет.";
+            }
+
+            int expected = _bake.w * _bake.h * 2;
+            if (_bake.flagsBytes.Length < expected)
+            {
+                return
+                    $"Bake «{_bake.name}» ({_bake.w}×{_bake.h}): flagsBytes {_bake.flagsBytes.Length} байт, ожидалось ≥ {expected}.";
+            }
+
+            int maxSide = Mathf.Max(_bake.w, _bake.h);
+            if (maxSide > MaxPreviewTexSide)
+            {
+                return
+                    $"Bake «{_bake.name}» ({_bake.w}×{_bake.h}): превью 1 px/клетка, сторона {maxSide} > {MaxPreviewTexSide}. Уменьшите район или используйте bake поменьше.";
+            }
+
+            return null;
+        }
+
         void RebuildTexture()
         {
             DestroyTex();
-            if (_bake == null)
+            if (_bake == null || TryGetBakeDisplayIssue() != null)
             {
                 return;
             }
