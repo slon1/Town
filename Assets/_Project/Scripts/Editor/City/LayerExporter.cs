@@ -189,6 +189,7 @@ namespace ZombieCity.City.EditorTools
             LayerExportResampler.Render(
                 layerPixels, bake.w, bake.h, i0, j0, cellW, cellH, bake.cell, settings,
                 out Color32[] outPixels, out int outW, out int outH, out float metersPerPixel, out float offsetX, out float offsetY);
+            FlipRasterNorthUpInPlace(outPixels, outW, outH, offsetX, offsetY, settings.squareCanvas);
             WritePng(absolutePath, outW, outH, outPixels);
             LogExport(bake, absolutePath, outW, outH, metersPerPixel, offsetX, offsetY);
             return absolutePath;
@@ -247,10 +248,65 @@ namespace ZombieCity.City.EditorTools
             }
         }
 
-        /// <summary>FillLayerPixels (j=0 север, строка 0) совпадает с порядком SetPixels32 / первой строкой PNG.</summary>
+        /// <summary>Сетка j=0 север → верх PNG (SetPixels32: y=0 низ картинки).</summary>
         public static void WritePngFromGridColors(string absolutePath, int w, int h, Color32[] gridOrderPixels)
         {
-            WritePng(absolutePath, w, h, gridOrderPixels);
+            var buf = new Color32[gridOrderPixels.Length];
+            Array.Copy(gridOrderPixels, buf, buf.Length);
+            VerticalFlipInPlace(buf, w, h);
+            WritePng(absolutePath, w, h, buf);
+        }
+
+        /// <summary>Переворот только полосы карты: j=0 север → верх PNG (PIL y=0 = GetPixel y=h-1).</summary>
+        public static void FlipRasterNorthUpInPlace(
+            Color32[] pixels,
+            int w,
+            int h,
+            float offsetX,
+            float offsetY,
+            bool squareCanvas)
+        {
+            int y0 = Mathf.Clamp(Mathf.RoundToInt(offsetY), 0, h);
+            int y1 = h;
+            if (squareCanvas && offsetX >= 0f && offsetY >= 0f)
+            {
+                int contentH = Mathf.RoundToInt(h - 2f * offsetY);
+                int contentW = Mathf.RoundToInt(w - 2f * offsetX);
+                if (contentH > 0 && contentW > 0 && contentH <= h && contentW <= w)
+                {
+                    y0 = Mathf.Clamp(Mathf.RoundToInt(offsetY), 0, h - 1);
+                    y1 = Mathf.Min(h, y0 + contentH);
+                }
+            }
+
+            int count = y1 - y0;
+            if (count < 2)
+            {
+                VerticalFlipRows(pixels, w, h, 0, h);
+                return;
+            }
+
+            VerticalFlipRows(pixels, w, h, y0, y1);
+        }
+
+        static void VerticalFlipRows(Color32[] pixels, int w, int h, int y0, int y1)
+        {
+            int span = y1 - y0;
+            int half = span / 2;
+            var row = new Color32[w];
+            for (int j = 0; j < half; j++)
+            {
+                int top = (y1 - 1 - j) * w;
+                int bot = (y0 + j) * w;
+                Array.Copy(pixels, top, row, 0, w);
+                Array.Copy(pixels, bot, pixels, top, w);
+                Array.Copy(row, 0, pixels, bot, w);
+            }
+        }
+
+        public static void VerticalFlipInPlace(Color32[] pixels, int w, int h)
+        {
+            VerticalFlipRows(pixels, w, h, 0, h);
         }
 
         public static void WritePng(string absolutePath, int w, int h, Color32[] pixels)

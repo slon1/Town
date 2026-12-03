@@ -251,7 +251,10 @@ namespace ZombieCity.City.EditorTools
 
             Rect view = GUILayoutUtility.GetRect(position.width, 120f,
                 GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
-            _lastMapViewRect = view;
+            if (Event.current.type == EventType.Repaint)
+            {
+                _lastMapViewRect = view;
+            }
 
             string bakeIssue = TryGetBakeDisplayIssue();
             if (bakeIssue != null)
@@ -619,11 +622,6 @@ namespace ZombieCity.City.EditorTools
 
         string GetCropExportBlockReason(int cellW, int cellH, int pxPerCell)
         {
-            if (!_exportUseNativeSize)
-            {
-                return null;
-            }
-
             if (!LayerExporter.TryGetNativePixelSize(cellW, cellH, pxPerCell, out _, out _))
             {
                 return LayerExporter.DescribeNativeLimit(cellW * pxPerCell, cellH * pxPerCell);
