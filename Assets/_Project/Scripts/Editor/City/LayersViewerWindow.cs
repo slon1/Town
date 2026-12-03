@@ -235,7 +235,7 @@ namespace ZombieCity.City.EditorTools
             DrawOverlayPanel();
             DrawExportCropPanel();
 
-            Rect view = GUILayoutUtility.GetRect(position.width, Mathf.Max(120f, position.height),
+            Rect view = GUILayoutUtility.GetRect(position.width, 120f,
                 GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
 
             string bakeIssue = TryGetBakeDisplayIssue();
@@ -1043,11 +1043,13 @@ namespace ZombieCity.City.EditorTools
             AccessConnectivity.Report zomReport)
         {
             int w = bake.w, h = bake.h;
+            var pixels = new Color32[w * h];
+            LayerViewerComposition.FillLayerPixels(bake, layer, overlays, pedReport, zomReport, pixels);
             var tex = new Texture2D(w * scale, h * scale, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point };
             for (int j = 0; j < h; j++)
             for (int i = 0; i < w; i++)
             {
-                Color32 c = LayerViewerComposition.SamplePixel(bake, layer, overlays, pedReport, zomReport, i, j);
+                Color32 c = pixels[i + j * w];
                 for (int dy = 0; dy < scale; dy++)
                 for (int dx = 0; dx < scale; dx++)
                 {
@@ -1068,6 +1070,8 @@ namespace ZombieCity.City.EditorTools
             int cw = Math.Min(cells, bake.w - i0);
             int ch = Math.Min(cells, bake.h - j0);
             pxPerCell = Math.Max(pxPerCell, (400 + cw - 1) / Math.Max(1, cw));
+            var layerPixels = new Color32[bake.w * bake.h];
+            LayerViewerComposition.FillLayerPixels(bake, LayerKind.Access, CityOverlay.None, null, null, layerPixels);
             var tex = new Texture2D(cw * pxPerCell, ch * pxPerCell, TextureFormat.RGBA32, false)
             {
                 filterMode = FilterMode.Point
@@ -1076,8 +1080,7 @@ namespace ZombieCity.City.EditorTools
             for (int j = 0; j < ch; j++)
             for (int i = 0; i < cw; i++)
             {
-                Color32 c = LayerViewerComposition.SamplePixel(
-                    bake, LayerKind.Access, CityOverlay.None, null, null, i0 + i, j0 + j);
+                Color32 c = layerPixels[(i0 + i) + (j0 + j) * bake.w];
                 for (int dy = 0; dy < pxPerCell; dy++)
                 for (int dx = 0; dx < pxPerCell; dx++)
                 {
