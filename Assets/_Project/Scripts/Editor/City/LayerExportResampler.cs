@@ -64,7 +64,8 @@ namespace ZombieCity.City.EditorTools
             int preset = Mathf.Clamp(settings.presetSize, PresetSizes[0], PresetSizes[PresetSizes.Length - 1]);
             ComputeContentSize(cellW, cellH, preset, settings.squareCanvas, out int contentW, out int contentH, out outW, out outH);
             var content = new Color32[contentW * contentH];
-            if (settings.resample == LayerExportResampleMode.Average)
+            bool upsampling = contentW > cellW || contentH > cellH;
+            if (settings.resample == LayerExportResampleMode.Average && !upsampling)
             {
                 ResampleAverage(region, cellW, cellH, content, contentW, contentH);
             }

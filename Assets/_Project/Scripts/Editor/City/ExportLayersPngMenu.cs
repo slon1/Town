@@ -59,14 +59,7 @@ namespace ZombieCity.City.EditorTools
                 pixels[i] = LayerViewerComposition.UintToColor32(rgba[i]);
             }
 
-            var tex = new Texture2D(w, h, TextureFormat.RGBA32, false)
-            {
-                filterMode = FilterMode.Point
-            };
-            tex.SetPixels32(pixels);
-            tex.Apply();
-            File.WriteAllBytes(path, tex.EncodeToPNG());
-            Object.DestroyImmediate(tex);
+            LayerExporter.WritePngFromGridColors(path, w, h, pixels);
         }
     }
 }

@@ -247,6 +247,12 @@ namespace ZombieCity.City.EditorTools
             }
         }
 
+        /// <summary>FillLayerPixels (j=0 север, строка 0) совпадает с порядком SetPixels32 / первой строкой PNG.</summary>
+        public static void WritePngFromGridColors(string absolutePath, int w, int h, Color32[] gridOrderPixels)
+        {
+            WritePng(absolutePath, w, h, gridOrderPixels);
+        }
+
         public static void WritePng(string absolutePath, int w, int h, Color32[] pixels)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(absolutePath)!);

@@ -715,7 +715,14 @@ namespace ZombieCity.City.EditorTools
                 : LayerExporter.BuildLayerFileName(stem, overlaySuffix, sizeTag);
         }
 
-        void ExportLayerRegionToFile(int i0, int j0, int cw, int ch, LayerKind layer, string path)
+        void ExportLayerRegionToFile(
+            int i0,
+            int j0,
+            int cw,
+            int ch,
+            LayerKind layer,
+            string path,
+            LayerExportSizeSettings? settingsOverride = null)
         {
             if (_bake.access == null || _bake.access.Length != _bake.w * _bake.h)
             {
@@ -735,8 +742,18 @@ namespace ZombieCity.City.EditorTools
             }
 
             LayerExporter.ExportLayerRegion(
-                _bake, layer, overlays, _pedReport, _zomReport, i0, j0, cw, ch, GetExportSizeSettings(), path);
+                _bake, layer, overlays, _pedReport, _zomReport, i0, j0, cw, ch,
+                settingsOverride ?? GetExportSizeSettings(), path);
         }
+
+        static LayerExportSizeSettings NativeCropSettings(int pxPerCell) => new LayerExportSizeSettings
+        {
+            useNative = true,
+            nativePxPerCell = pxPerCell,
+            presetSize = 4096,
+            squareCanvas = false,
+            resample = LayerExportResampleMode.Nearest
+        };
 
         void EnsureLayerReports()
         {
@@ -1203,7 +1220,7 @@ namespace ZombieCity.City.EditorTools
                 return;
             }
 
-            ExportLayerRegionToFile(i0, j0, cw, ch, _layer, path);
+            ExportLayerRegionToFile(i0, j0, cw, ch, _layer, path, NativeCropSettings(pxPerCell));
             Debug.Log(toReportsDir
                 ? "[City] Preset crop " + path
                 : "[City] Exported crop " + path);
