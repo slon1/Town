@@ -27,6 +27,8 @@ namespace ZombieCity.City.EditorTools
         const string DefaultBake = "Assets/_Project/City/Baked/CityBake_map.asset";
         const string DefaultModel = "Assets/_Project/City/Baked/CityModel_map.asset";
         const string ReportsImgDir = "DOC/reports/img";
+        const string BakeNamePrefix = "CityBake_";
+        const string ModelNamePrefix = "CityModel_";
         const float OverlayAlpha = 0.7f;
         const float MinZoom = 0.01f;
         const float MaxZoom = 64f;
@@ -79,6 +81,8 @@ namespace ZombieCity.City.EditorTools
         [SerializeField] int _islandMin = 200;
 
         bool _pendingFit;
+
+        static int s_batchExportDepth;
 
         struct CrossingEntry
         {
@@ -135,6 +139,11 @@ namespace ZombieCity.City.EditorTools
 
         void OnEnable()
         {
+            if (s_batchExportDepth > 0)
+            {
+                return;
+            }
+
             if (_bake == null)
             {
                 string bakePath = EditorPrefs.GetString(PrefsKeyBake, DefaultBake);
@@ -145,7 +154,11 @@ namespace ZombieCity.City.EditorTools
                 }
             }
 
-            if (_cityModel == null)
+            if (_bake != null)
+            {
+                TryAssignModelFromBake();
+            }
+            else if (_cityModel == null)
             {
                 _cityModel = AssetDatabase.LoadAssetAtPath<CityModelAsset>(DefaultModel);
             }
@@ -234,7 +247,12 @@ namespace ZombieCity.City.EditorTools
             DrawOverlayPanel();
             DrawExportCropPanel();
 
-            float chrome = 248f;
+            float chrome = GUILayoutUtility.GetLastRect().yMax + 4f;
+            if (chrome < 80f)
+            {
+                chrome = 248f;
+            }
+
             Rect view = GUILayoutUtility.GetRect(position.width, Mathf.Max(120f, position.height - chrome),
                 GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
 
@@ -253,7 +271,7 @@ namespace ZombieCity.City.EditorTools
                 return;
             }
 
-            if (_pendingFit)
+            if (_pendingFit && Event.current.type == EventType.Repaint)
             {
                 FitToView(view);
                 _pendingFit = false;
@@ -272,6 +290,8 @@ namespace ZombieCity.City.EditorTools
             {
                 _bake = newBake;
                 SaveBakePathPrefs();
+                TryAssignModelFromBake();
+                ReloadCrossings();
                 Reload();
                 RequestFit();
             }
@@ -306,26 +326,45 @@ namespace ZombieCity.City.EditorTools
 
         void DrawOverlayPanel()
         {
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField("Overlays", GUILayout.Width(52));
+            EditorGUILayout.LabelField("Overlays", EditorStyles.miniBoldLabel);
             bool changed = false;
-            changed |= TwoWayToggle(ref _ovRoadRail, "Road|Rail", 58);
-            changed |= TwoWayToggle(ref _ovUnmarked, "Unmarked", 68);
-            changed |= TwoWayToggle(ref _ovCrosswalk, "Crosswalk", 68);
-            changed |= TwoWayToggle(ref _ovGatePassage, "Gate/Pass", 68);
-            changed |= TwoWayToggle(ref _ovTram, "Tram", 44);
-            changed |= TwoWayToggle(ref _ovBridge, "Bridge", 52);
+            float innerW = Mathf.Max(320f, position.width - 12f);
+            if (innerW < 680f)
+            {
+                EditorGUILayout.BeginHorizontal();
+                changed |= OverlayToggle(ref _ovRoadRail, "Road|Rail");
+                changed |= OverlayToggle(ref _ovUnmarked, "Unmarked");
+                changed |= OverlayToggle(ref _ovCrosswalk, "Crosswalk");
+                EditorGUILayout.EndHorizontal();
+                EditorGUILayout.BeginHorizontal();
+                changed |= OverlayToggle(ref _ovGatePassage, "Gate/Pass");
+                changed |= OverlayToggle(ref _ovTram, "Tram");
+                changed |= OverlayToggle(ref _ovBridge, "Bridge");
+                EditorGUILayout.EndHorizontal();
+            }
+            else
+            {
+                EditorGUILayout.BeginHorizontal();
+                changed |= OverlayToggle(ref _ovRoadRail, "Road|Rail");
+                changed |= OverlayToggle(ref _ovUnmarked, "Unmarked");
+                changed |= OverlayToggle(ref _ovCrosswalk, "Crosswalk");
+                changed |= OverlayToggle(ref _ovGatePassage, "Gate/Pass");
+                changed |= OverlayToggle(ref _ovTram, "Tram");
+                changed |= OverlayToggle(ref _ovBridge, "Bridge");
+                EditorGUILayout.EndHorizontal();
+            }
+
             if (changed)
             {
                 RebuildTexture();
             }
-
-            EditorGUILayout.EndHorizontal();
         }
 
-        static bool TwoWayToggle(ref bool value, string label, float width)
+        static bool OverlayToggle(ref bool value, string label)
         {
-            bool n = EditorGUILayout.ToggleLeft(label, value, GUILayout.Width(width));
+            var content = new GUIContent(label);
+            float w = GUI.skin.toggle.CalcSize(content).x + 6f;
+            bool n = EditorGUILayout.ToggleLeft(label, value, GUILayout.Width(w));
             if (n == value)
             {
                 return false;
@@ -341,53 +380,63 @@ namespace ZombieCity.City.EditorTools
             EditorGUILayout.LabelField("Export crop", EditorStyles.boldLabel);
 
             EditorGUILayout.BeginHorizontal();
-            _cropCenterX = EditorGUILayout.FloatField("Center X", _cropCenterX);
-            _cropCenterZ = EditorGUILayout.FloatField("Center Z", _cropCenterZ);
-            _cropSizeM = EditorGUILayout.FloatField("Size m", _cropSizeM);
+            _cropCenterX = EditorGUILayout.FloatField("Center X", _cropCenterX, GUILayout.MinWidth(72));
+            _cropCenterZ = EditorGUILayout.FloatField("Center Z", _cropCenterZ, GUILayout.MinWidth(72));
+            _cropSizeM = EditorGUILayout.FloatField("Size m", _cropSizeM, GUILayout.MinWidth(56));
+            EditorGUILayout.EndHorizontal();
+
+            EditorGUILayout.BeginHorizontal();
             _cropPxPerCell = EditorGUILayout.IntSlider("px/cell", _cropPxPerCell, 1, 8);
-            if (GUILayout.Button("Center on cursor", GUILayout.Width(120)) && _hasCursorWorld)
+            if (GUILayout.Button("Center on cursor", GUILayout.Width(118)) && _hasCursorWorld)
             {
                 _cropCenterX = (float)_lastCursorX;
                 _cropCenterZ = (float)_lastCursorZ;
             }
 
-            if (GUILayout.Button("Export PNG", GUILayout.Width(90)))
+            if (GUILayout.Button("Export PNG", GUILayout.Width(88)))
             {
                 ExportParametricCrop();
             }
 
             EditorGUILayout.EndHorizontal();
 
-            EditorGUILayout.BeginHorizontal();
             var newModel = (CityModelAsset)EditorGUILayout.ObjectField(
-                "CityModel", _cityModel, typeof(CityModelAsset), false, GUILayout.Width(280));
+                "CityModel", _cityModel, typeof(CityModelAsset), false);
             if (newModel != _cityModel)
             {
                 _cityModel = newModel;
                 ReloadCrossings();
             }
 
-            GUI.enabled = HasModel;
-            if (GUILayout.Button("Панке / Osloer", GUILayout.Width(118)))
+            bool mapBake = IsMapDistrictBake(_bake);
+            if (mapBake)
             {
-                if (TryGetPankeCenter(out double x, out double z))
+                EditorGUILayout.BeginHorizontal();
+                GUI.enabled = HasModel;
+                if (GUILayout.Button("Панке / Osloer", GUILayout.ExpandWidth(true)))
                 {
-                    ExportNamedCrop("crop_panke_osloer.png", x, z);
+                    if (TryGetPankeCenter(out double x, out double z))
+                    {
+                        ExportNamedCrop("crop_panke_osloer.png", x, z);
+                    }
                 }
+
+                if (GUILayout.Button("Prinzenallee (88;49)", GUILayout.ExpandWidth(true)))
+                {
+                    ExportNamedCrop("crop_prinzenallee_88_49.png", 88, 49);
+                }
+
+                GUI.enabled = _bake != null;
+                if (GUILayout.Button("Двор 3583425", GUILayout.ExpandWidth(true)))
+                {
+                    BuildingCenterWorld(_bake, CourtyardBuildingOsmId, out double x, out double z);
+                    ExportNamedCrop("crop_courtyard_3583425.png", x, z);
+                }
+
+                EditorGUILayout.EndHorizontal();
             }
 
-            if (GUILayout.Button("Prinzenallee (88;49)", GUILayout.Width(140)))
-            {
-                ExportNamedCrop("crop_prinzenallee_88_49.png", 88, 49);
-            }
-
-            GUI.enabled = _bake != null;
-            if (GUILayout.Button("Двор 3583425", GUILayout.Width(110)))
-            {
-                BuildingCenterWorld(_bake, CourtyardBuildingOsmId, out double x, out double z);
-                ExportNamedCrop("crop_courtyard_3583425.png", x, z);
-            }
-
+            EditorGUILayout.BeginHorizontal();
             GUI.enabled = HasModel && _crossings.Length > 0;
             var crossingLabels = new string[_crossings.Length];
             for (int i = 0; i < _crossings.Length; i++)
@@ -395,20 +444,21 @@ namespace ZombieCity.City.EditorTools
                 crossingLabels[i] = _crossings[i].osmId.ToString(CultureInfo.InvariantCulture);
             }
 
-            _crossingIndex = EditorGUILayout.Popup("Переход osmId", _crossingIndex, crossingLabels, GUILayout.Width(180));
-            if (GUILayout.Button("Export crossing", GUILayout.Width(110)) && _crossings.Length > 0)
+            _crossingIndex = EditorGUILayout.Popup("Переход osmId", _crossingIndex, crossingLabels, GUILayout.MinWidth(160));
+            if (GUILayout.Button("Export crossing", GUILayout.Width(112)) && _crossings.Length > 0)
             {
                 var e = _crossings[_crossingIndex];
                 ExportNamedCrop($"crop_crossing_{e.osmId}.png", e.midX, e.midZ);
             }
 
             GUI.enabled = true;
+            EditorGUILayout.EndHorizontal();
+
             if (!HasModel)
             {
-                EditorGUILayout.LabelField("(пресеты с моделью неактивны)", EditorStyles.miniLabel);
+                EditorGUILayout.LabelField("(переходы и пресеты map требуют CityModel)", EditorStyles.miniLabel);
             }
 
-            EditorGUILayout.EndHorizontal();
             EditorGUILayout.EndVertical();
         }
 
@@ -554,6 +604,53 @@ namespace ZombieCity.City.EditorTools
         void RequestFit()
         {
             _pendingFit = true;
+        }
+
+        static bool IsMapDistrictBake(CityBakeAsset bake)
+        {
+            return bake != null && bake.name == "CityBake_map";
+        }
+
+        static string GetModelAssetPathForBake(CityBakeAsset bake)
+        {
+            if (bake == null)
+            {
+                return null;
+            }
+
+            string bakePath = AssetDatabase.GetAssetPath(bake);
+            if (string.IsNullOrEmpty(bakePath))
+            {
+                return null;
+            }
+
+            string fileName = Path.GetFileNameWithoutExtension(bakePath);
+            if (!fileName.StartsWith(BakeNamePrefix, StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            string suffix = fileName.Substring(BakeNamePrefix.Length);
+            string dir = Path.GetDirectoryName(bakePath)!.Replace('\\', '/');
+            return $"{dir}/{ModelNamePrefix}{suffix}.asset";
+        }
+
+        void TryAssignModelFromBake()
+        {
+            if (_bake == null)
+            {
+                _cityModel = null;
+                return;
+            }
+
+            string modelPath = GetModelAssetPathForBake(_bake);
+            if (string.IsNullOrEmpty(modelPath))
+            {
+                _cityModel = null;
+                return;
+            }
+
+            _cityModel = AssetDatabase.LoadAssetAtPath<CityModelAsset>(modelPath);
         }
 
         void FitToView(Rect view)
@@ -1271,55 +1368,67 @@ namespace ZombieCity.City.EditorTools
         /// <summary>Четыре пресета 5B в DOC/reports/img (оверлеи по умолчанию: Crosswalk).</summary>
         public static string ExportTaskPresets(CityBakeAsset bake, CityModelAsset model, long crossingOsmId = 0)
         {
-            var window = CreateInstance<LayersViewerWindow>();
-            window._bake = bake;
-            window._cityModel = model;
-            window._layer = LayerKind.Access;
-            window._ovCrosswalk = true;
-            window._ovUnmarked = false;
-            window._ovRoadRail = false;
-            window._ovBridge = false;
-            window._ovGatePassage = false;
-            window._ovTram = true;
-            window._cropSizeM = 50f;
-            window._cropPxPerCell = 4;
-            window.ReloadCrossings();
-
-            var sb = new StringBuilder();
-            if (window.HasModel && window.TryGetPankeCenter(out double px, out double pz))
+            s_batchExportDepth++;
+            LayersViewerWindow window = null;
+            try
             {
-                window.ExportNamedCrop("crop_panke_osloer.png", px, pz);
-                sb.AppendLine("crop_panke_osloer.png");
-            }
+                window = CreateInstance<LayersViewerWindow>();
+                window._bake = bake;
+                window._cityModel = model;
+                window._layer = LayerKind.Access;
+                window._ovCrosswalk = true;
+                window._ovUnmarked = false;
+                window._ovRoadRail = false;
+                window._ovBridge = false;
+                window._ovGatePassage = false;
+                window._ovTram = true;
+                window._cropSizeM = 50f;
+                window._cropPxPerCell = 4;
+                window.ReloadCrossings();
 
-            window.ExportNamedCrop("crop_prinzenallee_88_49.png", 88, 49);
-            sb.AppendLine("crop_prinzenallee_88_49.png");
-            BuildingCenterWorld(bake, CourtyardBuildingOsmId, out double bx, out double bz);
-            window.ExportNamedCrop("crop_courtyard_3583425.png", bx, bz);
-            sb.AppendLine("crop_courtyard_3583425.png");
-
-            if (window._crossings.Length > 0)
-            {
-                CrossingEntry pick = window._crossings[0];
-                if (crossingOsmId != 0)
+                var sb = new StringBuilder();
+                if (window.HasModel && window.TryGetPankeCenter(out double px, out double pz))
                 {
-                    for (int i = 0; i < window._crossings.Length; i++)
-                    {
-                        if (window._crossings[i].osmId == crossingOsmId)
-                        {
-                            pick = window._crossings[i];
-                            break;
-                        }
-                    }
+                    window.ExportNamedCrop("crop_panke_osloer.png", px, pz);
+                    sb.AppendLine("crop_panke_osloer.png");
                 }
 
-                string fn = FormattableString.Invariant($"crop_crossing_{pick.osmId}.png");
-                window.ExportNamedCrop(fn, pick.midX, pick.midZ);
-                sb.AppendLine(fn);
-            }
+                window.ExportNamedCrop("crop_prinzenallee_88_49.png", 88, 49);
+                sb.AppendLine("crop_prinzenallee_88_49.png");
+                BuildingCenterWorld(bake, CourtyardBuildingOsmId, out double bx, out double bz);
+                window.ExportNamedCrop("crop_courtyard_3583425.png", bx, bz);
+                sb.AppendLine("crop_courtyard_3583425.png");
 
-            DestroyImmediate(window);
-            return sb.ToString();
+                if (window._crossings.Length > 0)
+                {
+                    CrossingEntry pick = window._crossings[0];
+                    if (crossingOsmId != 0)
+                    {
+                        for (int i = 0; i < window._crossings.Length; i++)
+                        {
+                            if (window._crossings[i].osmId == crossingOsmId)
+                            {
+                                pick = window._crossings[i];
+                                break;
+                            }
+                        }
+                    }
+
+                    string fn = FormattableString.Invariant($"crop_crossing_{pick.osmId}.png");
+                    window.ExportNamedCrop(fn, pick.midX, pick.midZ);
+                    sb.AppendLine(fn);
+                }
+
+                return sb.ToString();
+            }
+            finally
+            {
+                s_batchExportDepth--;
+                if (window != null)
+                {
+                    DestroyImmediate(window);
+                }
+            }
         }
     }
 }
