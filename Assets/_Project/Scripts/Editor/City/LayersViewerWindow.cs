@@ -845,13 +845,18 @@ namespace ZombieCity.City.EditorTools
 
         void DrawMap(Rect view)
         {
-            GUI.BeginGroup(view);
+            if (Event.current.type != EventType.Repaint)
+            {
+                return;
+            }
+
+            EditorGUI.DrawRect(view, new Color(0.16f, 0.16f, 0.16f, 1f));
+            // BeginClip режет карту по контейнеру. Отрицательный GUI.matrix это обходил и карта ехала по всему окну.
+            GUI.BeginClip(view);
             Rect img = new Rect(_pan.x, _pan.y, _bake.w * _zoom, _bake.h * _zoom);
-            Matrix4x4 prev = GUI.matrix;
-            GUIUtility.ScaleAroundPivot(new Vector2(1, -1), new Vector2(img.x, img.y + img.height * 0.5f));
-            GUI.DrawTexture(new Rect(img.x, img.y, img.width, img.height), _tex, ScaleMode.StretchToFill, false);
-            GUI.matrix = prev;
-            GUI.EndGroup();
+            // j=0 (север) лежит внизу Texture2D. UV-flip ставит его к верхней кромке контейнера.
+            GUI.DrawTextureWithTexCoords(img, _tex, new Rect(0f, 1f, 1f, -1f));
+            GUI.EndClip();
         }
 
         void DrawTooltip(Rect view)

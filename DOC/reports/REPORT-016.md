@@ -431,3 +431,19 @@ Bake и текстура создаются корректно. Визуальн
 | 6 | Core/runtime/scene без лишнего diff; тесты; ветка в origin | Только Editor/City + `.gitignore`; тесты зелёные; push |
 
 **TASK-016 закрыт исполнителем.** Приёмка — по этому рапорту и ветке в `origin`.
+
+---
+
+## Вердикт архитектора по TASK-016
+
+- Дата: 2026-12-11
+- Ветка: `task/016-layers-viewer-export`, 16E — `dd7fbd8` (в `origin`)
+- **Вердикт: принять.** В `main` не влито.
+
+DoD 1–6 закрыты: причина пустого окна в §16A, кадры `viewer_export1_fit.png`, `viewer_export1_flags.png`, `viewer_map_regress.png`, палитры только в Core, пять PNG 4096 в `Exports/` (не в git), `raster_buildings.png` без изменений, `raster_flags.png` изменён, Core/сцены/тесты не тронуты. `LayerComposerTests` — 5/5 Passed (повтор при приёмке).
+
+На `viewer_map_regress.png` bake — `CityBake_map`, пресеты map видны, в поле модели остался `CityModel_export(1)`. Смена bake через ObjectField вызывает `TryAssignModelFromBake`. Кадр не доказывает автоподбор, критерий панели кропа выполнен.
+
+### После приёмки: клип карты
+
+`DrawMap` больше не отражает текстуру через `GUI.matrix`. Карта рисуется в `GUI.BeginClip` по прямоугольнику под панелями; север — UV-flip (`Rect(0, 1, 1, -1)`). При сдвиге `pan = (-800, -600)` панели остаются свободными. `PLAN.md` п. 48–49, ADR-005 §3 п. 4.
